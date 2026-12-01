@@ -255,6 +255,38 @@ describe('@react-native-community/netinfo listener', () => {
       expect(listener2).toBeCalledWith(expectedConnectionInfo);
     });
 
+    it('should still call listeners added before configure when the native event is emmitted', () => {
+      const listener = jest.fn();
+      NetInfo.addEventListener(listener);
+
+      // Reconfiguring recreates the internal singleton. Listeners added before
+      // the reconfiguration must be migrated to the new instance.
+      NetInfo.configure({
+        reachabilityShouldRun: () => false,
+      });
+
+      // Clear the stats from the call on listen
+      listener.mockClear();
+
+      const expectedConnectionInfo = {
+        type: 'wifi',
+        isConnected: true,
+        isInternetReachable: true,
+        details: {
+          isConnectionExpensive: true,
+          cellularGeneration: 'unknown',
+        },
+      };
+
+      NativeInterface.eventEmitter.emit(
+        DEVICE_CONNECTIVITY_EVENT,
+        expectedConnectionInfo,
+      );
+
+      expect(listener).toBeCalledWith(expectedConnectionInfo);
+      expect(listener).toBeCalledTimes(1);
+    });
+
     describe('with configuration options', () => {
       beforeAll(() => {
         // Prevent `_checkInternetReachability` from rescheduling.

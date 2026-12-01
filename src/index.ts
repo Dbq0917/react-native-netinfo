@@ -43,8 +43,10 @@ export function configure(
   };
 
   if (_state) {
-    _state.tearDown();
+    const previousState = _state;
     _state = createState();
+    previousState._moveSubscriptionsTo(_state);
+    previousState.tearDown();
   }
 
   if (Platform.OS === 'ios') {
@@ -131,16 +133,27 @@ export function addEventListener(
 export function useNetInfo(
   configuration?: Partial<Types.NetInfoConfiguration>,
 ): Types.NetInfoState {
-  if (configuration) {
-    configure(configuration);
-  }
-
   const [netInfo, setNetInfo] = useState<Types.NetInfoState>({
     type: Types.NetInfoStateType.unknown,
     isConnected: null,
     isInternetReachable: null,
     details: null,
   });
+
+  // Serialize the configuration so that inline objects (and inline functions)
+  // only re-apply the configuration when its contents actually change,
+  // instead of tearing down the global singleton on every render.
+  const configurationKey = configuration
+    ? JSON.stringify(configuration, (_key, value) =>
+        typeof value === 'function' ? value.toString() : value,
+      )
+    : null;
+
+  useEffect((): void => {
+    if (configuration) {
+      configure(configuration);
+    }
+  }, [configurationKey]);
 
   useEffect((): (() => void) => {
     const unsubscribe = addEventListener(setNetInfo);

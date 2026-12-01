@@ -123,6 +123,11 @@ export default class State {
     this._subscriptions.delete(handler);
   };
 
+  public _moveSubscriptionsTo = (newState: State): void => {
+    this._subscriptions.forEach((handler): void => newState.add(handler));
+    this._subscriptions.clear();
+  };
+
   public tearDown = (): void => {
     if (this._internetReachability) {
       this._internetReachability.tearDown();

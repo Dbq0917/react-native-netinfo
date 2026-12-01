@@ -407,6 +407,49 @@ describe('@react-native-community/netinfo fetch', () => {
     });
   });
 
+  describe('listener re-subscription', () => {
+    it('should only call a re-subscribed listener once per native event', () => {
+      mockNativeModule.getCurrentState.mockResolvedValue({
+        type: NetInfoStateType.cellular,
+        isConnected: true,
+        isInternetReachable: true,
+        details: {
+          isConnectionExpensive: true,
+          cellularGeneration: NetInfoCellularGeneration['4g'],
+        },
+      });
+
+      const listener = jest.fn();
+      const unsubscribe = NetInfo.addEventListener(listener);
+      unsubscribe();
+      NetInfo.addEventListener(listener);
+
+      // Recreate the global singleton, which migrates the subscription over.
+      NetInfo.configure({reachabilityShouldRun: () => false});
+
+      // Clear the stats from the call on listen
+      listener.mockClear();
+
+      const expectedConnectionInfo = {
+        type: 'wifi',
+        isConnected: true,
+        isInternetReachable: true,
+        details: {
+          isConnectionExpensive: true,
+          cellularGeneration: 'unknown',
+        },
+      };
+
+      NativeInterface.eventEmitter.emit(
+        DEVICE_CONNECTIVITY_EVENT,
+        expectedConnectionInfo,
+      );
+
+      expect(listener).toBeCalledWith(expectedConnectionInfo);
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('with configuration options', () => {
     beforeAll(() => {
       // Prevent `_checkInternetReachability` from rescheduling.
