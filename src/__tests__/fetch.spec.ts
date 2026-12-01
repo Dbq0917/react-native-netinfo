@@ -18,11 +18,65 @@ fetchMock.enableMocks();
 jest.mock('../internal/nativeModule');
 const mockNativeModule = jest.requireMock('../internal/nativeModule').default;
 
+const flushPromises = (): Promise<void> =>
+  new Promise((resolve): void => {
+    setTimeout(resolve, 0);
+  });
+
 beforeEach(() => {
   mockNativeModule.getCurrentState.mockReset();
 });
 
 describe('@react-native-community/netinfo fetch', () => {
+  it('should not let a late first frame overwrite a newer native state', async () => {
+    const cellularState = {
+      type: NetInfoStateType.cellular,
+      isConnected: true,
+      isInternetReachable: true,
+      details: {
+        isConnectionExpensive: true,
+        cellularGeneration: NetInfoCellularGeneration['4g'],
+      },
+    };
+    const wifiState = {
+      type: NetInfoStateType.wifi,
+      isConnected: true,
+      isInternetReachable: true,
+      details: {
+        isConnectionExpensive: false,
+        cellularGeneration: 'unknown',
+      },
+    };
+
+    let resolveFirstFrame: (state: unknown) => void = (): void => {};
+    const pendingFirstFrame = new Promise<unknown>((resolve) => {
+      resolveFirstFrame = resolve;
+    });
+    mockNativeModule.getCurrentState
+      .mockImplementationOnce((): Promise<unknown> => pendingFirstFrame)
+      .mockImplementationOnce((): Promise<unknown> => pendingFirstFrame)
+      .mockResolvedValue(wifiState);
+
+    // A fresh singleton has no cached state, so subscribing fetches one
+    NetInfo.configure({});
+
+    const listener = jest.fn();
+    NetInfo.addEventListener(listener);
+
+    // A newer native state arrives and is delivered while the first frames
+    // are still pending
+    NativeInterface.eventEmitter.emit(DEVICE_CONNECTIVITY_EVENT, wifiState);
+    expect(listener).toHaveBeenLastCalledWith(wifiState);
+
+    // The stale first frames only resolve afterwards
+    resolveFirstFrame(cellularState);
+    await flushPromises();
+
+    // The newer state must not be covered by the stale first frame
+    expect(listener).toHaveBeenLastCalledWith(wifiState);
+    await expect(NetInfo.fetch()).resolves.toEqual(wifiState);
+  });
+
   describe('with cellular data types', () => {
     describe('5g cellular generation', () => {
       function dataProvider() {

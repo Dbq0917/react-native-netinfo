@@ -18,6 +18,11 @@ fetchMock.enableMocks();
 jest.mock('../internal/nativeModule');
 const mockNativeModule = jest.requireMock('../internal/nativeModule').default;
 
+const flushPromises = (): Promise<void> =>
+  new Promise((resolve): void => {
+    setTimeout(resolve, 0);
+  });
+
 beforeAll(() => {
   mockNativeModule.getCurrentState.mockResolvedValue({
     type: NetInfoStateType.cellular,
@@ -218,6 +223,41 @@ describe('@react-native-community/netinfo listener', () => {
           cellularGeneration: '3g',
         },
       });
+
+      expect(listener).not.toBeCalled();
+    });
+
+    it('should not call the listener when it is removed before the first frame comes back', async () => {
+      const firstFrame = {
+        type: NetInfoStateType.cellular,
+        isConnected: true,
+        isInternetReachable: true,
+        details: {
+          isConnectionExpensive: true,
+          cellularGeneration: NetInfoCellularGeneration['4g'],
+        },
+      };
+
+      let resolveFirstFrame: (state: unknown) => void = (): void => {};
+      const pendingFirstFrame = new Promise<unknown>((resolve) => {
+        resolveFirstFrame = resolve;
+      });
+      mockNativeModule.getCurrentState.mockImplementation(
+        (): Promise<unknown> =>
+          // Both the constructor and the subscription share this first frame
+          pendingFirstFrame,
+      );
+
+      // A fresh singleton has no cached state, so subscribing fetches one
+      NetInfo.configure({});
+
+      const listener = jest.fn();
+      const unsubscribe = NetInfo.addEventListener(listener);
+      unsubscribe();
+
+      // The first frame only resolves after the subscription was removed
+      resolveFirstFrame(firstFrame);
+      await flushPromises();
 
       expect(listener).not.toBeCalled();
     });
