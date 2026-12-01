@@ -18,6 +18,25 @@ fetchMock.enableMocks();
 jest.mock('../internal/nativeModule');
 const mockNativeModule = jest.requireMock('../internal/nativeModule').default;
 
+const flushMicrotasks = async (count = 20): Promise<void> => {
+  for (let index = 0; index < count; index += 1) {
+    await Promise.resolve();
+  }
+};
+
+interface DeferredResponse {
+  promise: Promise<Response>;
+  resolve: (response: Response) => void;
+}
+
+const createDeferredResponse = (): DeferredResponse => {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return {promise, resolve};
+};
+
 beforeAll(() => {
   mockNativeModule.getCurrentState.mockResolvedValue({
     type: NetInfoStateType.cellular,
@@ -253,6 +272,98 @@ describe('@react-native-community/netinfo listener', () => {
 
       expect(listener1).not.toBeCalled();
       expect(listener2).toBeCalledWith(expectedConnectionInfo);
+    });
+
+    describe('reachability chain generation', () => {
+      afterEach(() => {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      });
+
+      it('keeps only one reachability chain after switching between Wi-Fi and cellular', async () => {
+        jest.useFakeTimers();
+        fetchMock.resetMocks();
+
+        const wifiState = {
+          type: NetInfoStateType.wifi,
+          isConnected: true,
+          details: {
+            isConnectionExpensive: false,
+            cellularGeneration: 'unknown',
+          },
+        };
+        const cellularState = {
+          type: NetInfoStateType.cellular,
+          isConnected: true,
+          details: {
+            isConnectionExpensive: true,
+            cellularGeneration: NetInfoCellularGeneration['4g'],
+          },
+        };
+
+        mockNativeModule.getCurrentState.mockResolvedValue({
+          ...cellularState,
+          isInternetReachable: true,
+        });
+
+        const probeDeferreds: DeferredResponse[] = [];
+        fetchMock.mockImplementation(() => {
+          const probe = createDeferredResponse();
+          probeDeferreds.push(probe);
+          return probe.promise;
+        });
+
+        const resolvePendingProbes = async (): Promise<void> => {
+          const pendingProbes = probeDeferreds.splice(0);
+          pendingProbes.forEach((probe) => probe.resolve({} as Response));
+          await flushMicrotasks(50);
+        };
+
+        NetInfo.configure({
+          useNativeReachability: false,
+          reachabilityShortTimeout: 1000,
+          reachabilityLongTimeout: 1000,
+          reachabilityRequestTimeout: 10000,
+          reachabilityTest: async () => true,
+        });
+
+        const listener = jest.fn();
+        NetInfo.addEventListener(listener);
+
+        await flushMicrotasks();
+        await resolvePendingProbes();
+
+        await jest.advanceTimersByTimeAsync(1000);
+        await flushMicrotasks();
+        expect(probeDeferreds).toHaveLength(1);
+
+        [wifiState, cellularState, wifiState, cellularState].forEach(
+          (networkState) => {
+            NativeInterface.eventEmitter.emit(
+              DEVICE_CONNECTIVITY_EVENT,
+              networkState,
+            );
+          },
+        );
+
+        await resolvePendingProbes();
+        expect(listener).toHaveBeenLastCalledWith({
+          ...cellularState,
+          isInternetReachable: true,
+        });
+
+        fetchMock.mockClear();
+        probeDeferreds.length = 0;
+
+        for (let cycle = 0; cycle < 3; cycle += 1) {
+          await jest.advanceTimersByTimeAsync(1000);
+          await flushMicrotasks();
+          await resolvePendingProbes();
+        }
+
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(jest.getTimerCount()).toBe(1);
+      });
     });
 
     describe('with configuration options', () => {

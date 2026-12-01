@@ -23,10 +23,6 @@ const createState = (): State => {
   return new State(_configuration);
 };
 
-// Track ongoing requests
-let isRequestInProgress = false;
-let requestQueue: ((state: Types.NetInfoState) => void)[] = [];
-
 /**
  * Configures the library with the given configuration. Note that calling this will stop all
  * previously added listeners from being called again. It is best to call this right when your
@@ -78,23 +74,7 @@ export function refresh(): Promise<Types.NetInfoState> {
   if (!_state) {
     _state = createState();
   }
-
- // If a request is already in progress, return a promise that will resolve when the current request finishes
-  if (isRequestInProgress) {
-    return new Promise((resolve) => {
-      requestQueue.push(resolve);
-    });
-  }
-
-  isRequestInProgress = true;
-
-  return _state._fetchCurrentState().then((result) => {
-    requestQueue.forEach((resolve) => resolve(result));
-    requestQueue = [];
-    return result;
-  }).finally(() => {
-    isRequestInProgress = false;
-  });
+  return _state.refresh();
 }
 
 /**
@@ -186,12 +166,7 @@ export function useNetInfoInstance(
   }, [isPaused, configuration]);
 
   const refresh = useCallback(() => {
-    if (networkInfoManager && !isRequestInProgress) {
-      isRequestInProgress = true;
-      networkInfoManager._fetchCurrentState().finally(() => {
-        isRequestInProgress = false;
-      });
-    }
+    return networkInfoManager?.refresh();
   }, [networkInfoManager]);
 
   return {

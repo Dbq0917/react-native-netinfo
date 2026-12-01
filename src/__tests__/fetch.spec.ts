@@ -18,11 +18,62 @@ fetchMock.enableMocks();
 jest.mock('../internal/nativeModule');
 const mockNativeModule = jest.requireMock('../internal/nativeModule').default;
 
+const flushMicrotasks = async (count = 20): Promise<void> => {
+  for (let index = 0; index < count; index += 1) {
+    await Promise.resolve();
+  }
+};
+
 beforeEach(() => {
   mockNativeModule.getCurrentState.mockReset();
 });
 
 describe('@react-native-community/netinfo fetch', () => {
+  describe('refresh settlement', () => {
+    const cellularState = {
+      type: NetInfoStateType.cellular,
+      isConnected: true,
+      isInternetReachable: true,
+      details: {
+        isConnectionExpensive: true,
+        cellularGeneration: NetInfoCellularGeneration['4g'],
+      },
+    };
+
+    const wifiState = {
+      type: NetInfoStateType.wifi,
+      isConnected: true,
+      isInternetReachable: true,
+      details: {
+        isConnectionExpensive: false,
+        cellularGeneration: 'unknown',
+      },
+    };
+
+    it('settles queued refresh callers after failure and then runs a successful refresh', async () => {
+      mockNativeModule.getCurrentState.mockResolvedValue(cellularState);
+      NetInfo.configure({});
+
+      await NetInfo.fetch();
+      await flushMicrotasks();
+
+      mockNativeModule.getCurrentState.mockReset();
+      mockNativeModule.getCurrentState
+        .mockRejectedValueOnce(new Error('refresh failed'))
+        .mockResolvedValueOnce(wifiState);
+
+      const failedRefresh = NetInfo.refresh();
+      const queuedRefresh = NetInfo.refresh();
+
+      await expect(failedRefresh).rejects.toThrow('refresh failed');
+      await expect(queuedRefresh).rejects.toThrow('refresh failed');
+
+      const refreshedState = await NetInfo.refresh();
+      expect(refreshedState).toEqual(wifiState);
+      expect(mockNativeModule.getCurrentState).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('with cellular data types', () => {
     describe('5g cellular generation', () => {
       function dataProvider() {

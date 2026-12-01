@@ -18,6 +18,7 @@ export default class State {
   private _subscriptions = new Set<Types.NetInfoChangeHandler>();
   private _latestState: Types.NetInfoState | null = null;
   private _internetReachability: InternetReachability;
+  private _refreshPromise: Promise<Types.NetInfoState> | null = null;
 
   constructor(configuration: Types.NetInfoConfiguration) {
     // Add the listener to the internet connectivity events
@@ -80,6 +81,21 @@ export default class State {
     }
 
     return convertedState;
+  };
+
+  public refresh = (): Promise<Types.NetInfoState> => {
+    if (this._refreshPromise !== null) {
+      return this._refreshPromise;
+    }
+
+    const refreshPromise = this._fetchCurrentState().finally((): void => {
+      if (this._refreshPromise === refreshPromise) {
+        this._refreshPromise = null;
+      }
+    });
+    this._refreshPromise = refreshPromise;
+
+    return refreshPromise;
   };
 
   private _convertState = (
