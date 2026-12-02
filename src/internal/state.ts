@@ -70,11 +70,13 @@ export default class State {
   ): Promise<Types.NetInfoState> => {
     const state = await NativeInterface.getCurrentState(requestedInterface);
 
-    // Update the internet reachability module
-    this._internetReachability.update(state);
     // Convert and store the new state
     const convertedState = this._convertState(state);
     if (!requestedInterface) {
+      // Update the internet reachability module for the whole device only.
+      // A per-interface fetch must not leak that interface's reachability
+      // into the global state or interrupt an in-flight reachability check.
+      this._internetReachability.update(state);
       this._latestState = convertedState;
       this._subscriptions.forEach((handler): void => handler(convertedState));
     }

@@ -407,6 +407,54 @@ describe('@react-native-community/netinfo fetch', () => {
     });
   });
 
+  describe('with a requested interface', () => {
+    it('does not change the global reachability when the interface is disconnected', async () => {
+      const ethernetState = {
+        type: NetInfoStateType.ethernet,
+        isConnected: true,
+        isInternetReachable: true,
+        details: {
+          isConnectionExpensive: false,
+          ipAddress: '10.0.0.2',
+          subnet: '255.255.255.0',
+        },
+      };
+      const disconnectedWifiState = {
+        type: NetInfoStateType.wifi,
+        isConnected: false,
+        isInternetReachable: false,
+        details: null,
+      };
+
+      mockNativeModule.getCurrentState.mockResolvedValue(ethernetState);
+      mockNativeModule.getCurrentState.mockResolvedValueOnce(
+        disconnectedWifiState,
+      );
+
+      // Establish the global state as reachable through the wired connection.
+      NativeInterface.eventEmitter.emit(
+        DEVICE_CONNECTIVITY_EVENT,
+        ethernetState,
+      );
+
+      const listener = jest.fn();
+      NetInfo.addEventListener(listener);
+      listener.mockClear();
+
+      const ethernet = await NetInfo.fetch();
+      expect(ethernet.isInternetReachable).toBe(true);
+
+      // Querying the disconnected Wi-Fi interface only affects this response.
+      const wifi = await NetInfo.fetch('wifi');
+      expect(wifi).toEqual(disconnectedWifiState);
+
+      // The whole device stays reachable and subscribers are not notified.
+      const wholeDevice = await NetInfo.fetch();
+      expect(wholeDevice.isInternetReachable).toBe(true);
+      expect(listener).not.toHaveBeenCalled();
+    });
+  });
+
   describe('with configuration options', () => {
     beforeAll(() => {
       // Prevent `_checkInternetReachability` from rescheduling.
